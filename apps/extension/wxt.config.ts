@@ -2,6 +2,12 @@ import { defineConfig } from 'wxt';
 
 export default defineConfig({
   modules: ['@wxt-dev/module-svelte'],
+  // The Firefox sources zip must let AMO reviewers rebuild the extension, so
+  // it holds the whole monorepo (packages/core, lockfile), not just this app.
+  zip: {
+    sourcesRoot: '../..',
+    excludeSources: ['pages/**', '.github/**', 'PLAN.txt', '**/.output/**', '**/.wxt/**', '**/node_modules/**'],
+  },
   manifest: ({ browser }) => ({
     name: 'Listen Together',
     description: 'Jam together across Spotify and YouTube Music. Peer-to-peer, no account, no server.',

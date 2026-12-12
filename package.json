@@ -1,7 +1,11 @@
 {
   "name": "listen-together",
   "private": true,
-  "workspaces": ["packages/*", "apps/*"],
+  "license": "MIT",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "dev": "npm run dev -w @lt/extension",
     "dev:firefox": "npm run dev:firefox -w @lt/extension",

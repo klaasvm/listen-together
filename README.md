@@ -51,3 +51,7 @@ The redirect URI depends on the extension ID. For an unpacked extension that ID 
 ### YouTube Music
 
 Keep a `music.youtube.com` tab open (a free or Premium account both work). YouTube Music has no official API, so the extension controls the player in that tab.
+
+## License
+
+[MIT](LICENSE)

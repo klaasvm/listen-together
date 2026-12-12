@@ -1,0 +1,14 @@
+{
+  "name": "listen-together",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "npm run dev -w @lt/extension",
+    "dev:firefox": "npm run dev:firefox -w @lt/extension",
+    "build": "npm run build -w @lt/extension",
+    "zip": "npm run zip -w @lt/extension",
+    "test": "npm test -w @lt/core",
+    "check": "npm run check -w @lt/core && npm run check -w @lt/extension",
+    "release": "node scripts/release.mjs"
+  }
+}

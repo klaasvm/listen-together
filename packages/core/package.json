@@ -1,0 +1,21 @@
+{
+  "name": "@lt/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "nostr-tools": "^2.26.1"
+  },
+  "devDependencies": {
+    "node-datachannel": "^0.33.7",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

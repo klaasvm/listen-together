@@ -1,0 +1,100 @@
+name: Release
+
+# Push a tag like v0.2.0 (see docs/releasing.md) and this workflow:
+#   1. tests and builds the extension for Chrome, Firefox and Edge,
+#   2. makes a GitHub Release with the zips,
+#   3. uploads the new version to every store whose secrets are set.
+# Stores without secrets are skipped, so you can add them one at a time.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only check the store logins, upload nothing'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run check
+
+      - name: Tag must match the extension version
+        if: github.event_name == 'push'
+        run: |
+          version=$(node -p "require('./apps/extension/package.json').version")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match apps/extension/package.json version $version"
+            exit 1
+          fi
+
+      - run: npm run zip
+
+      - name: GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" apps/extension/.output/*.zip \
+            --title "$GITHUB_REF_NAME" --generate-notes \
+            $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
+
+      - name: Upload to the stores
+        working-directory: apps/extension
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          # Chrome Web Store (API v2, service account)
+          CHROME_API_VERSION: v2
+          CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL: ${{ secrets.CHROME_SERVICE_ACCOUNT_CLIENT_EMAIL }}
+          CHROME_SERVICE_ACCOUNT_PRIVATE_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_PRIVATE_KEY }}
+          # Firefox Add-ons (AMO). Set the repo variable FIREFOX_CHANNEL to
+          # "unlisted" to sign without a public store page.
+          FIREFOX_EXTENSION_ID: listen-together@klaasvm.github.io
+          FIREFOX_CHANNEL: ${{ vars.FIREFOX_CHANNEL || 'listed' }}
+          FIREFOX_JWT_ISSUER: ${{ secrets.FIREFOX_JWT_ISSUER }}
+          FIREFOX_JWT_SECRET: ${{ secrets.FIREFOX_JWT_SECRET }}
+          # Microsoft Edge Add-ons
+          EDGE_PRODUCT_ID: ${{ secrets.EDGE_PRODUCT_ID }}
+          EDGE_CLIENT_ID: ${{ secrets.EDGE_CLIENT_ID }}
+          EDGE_API_KEY: ${{ secrets.EDGE_API_KEY }}
+        run: |
+          shopt -s nullglob
+          zip() { local f=(.output/*-"$1".zip); echo "${f[0]:-}"; }
+          enabled=()
+          if [ -n "$CHROME_EXTENSION_ID" ] && [ -n "$CHROME_SERVICE_ACCOUNT_PRIVATE_KEY" ]; then
+            export CHROME_ZIP=$(zip chrome); enabled+=(Chrome)
+          fi
+          if [ -n "$FIREFOX_JWT_ISSUER" ] && [ -n "$FIREFOX_JWT_SECRET" ]; then
+            export FIREFOX_ZIP=$(zip firefox) FIREFOX_SOURCES_ZIP=$(zip sources); enabled+=(Firefox)
+          fi
+          if [ -n "$EDGE_PRODUCT_ID" ] && [ -n "$EDGE_API_KEY" ]; then
+            export EDGE_ZIP=$(zip edge); enabled+=(Edge)
+          fi
+          if [ ${#enabled[@]} -eq 0 ]; then
+            echo "::notice::No store secrets set, nothing uploaded. See docs/releasing.md."
+            exit 0
+          fi
+          # Empty variables would count as set: drop them.
+          for v in $(compgen -e | grep -E '^(CHROME|FIREFOX|EDGE)_'); do [ -n "${!v}" ] || unset "$v"; done
+          [ "$DRY_RUN" = true ] || unset DRY_RUN
+          echo "Stores: ${enabled[*]}"
+          npx wxt submit

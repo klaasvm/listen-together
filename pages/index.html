@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Listen Together</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0e0f13;
+        --card: #181a21;
+        --line: #2a2d38;
+        --text: #f2f3f7;
+        --muted: #9aa0b4;
+        --accent: #8b5cf6;
+        --accent2: #22d3ee;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(1200px 600px at 50% -10%, #2a1d4d 0%, var(--bg) 60%);
+        color: var(--text);
+        font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+        padding: 24px;
+      }
+      .card {
+        width: min(440px, 100%);
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        padding: 32px 28px;
+        text-align: center;
+      }
+      .logo { width: 56px; height: 56px; margin: 0 auto 16px; display: block; }
+      h1 { margin: 0 0 4px; font-size: 22px; }
+      p { margin: 8px 0; color: var(--muted); }
+      .status { font-size: 18px; color: var(--text); margin: 20px 0 8px; }
+      .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); margin-right: 8px; }
+      .dot.ok { background: #22c55e; }
+      .dot.wait { background: #eab308; animation: pulse 1s infinite; }
+      .dot.bad { background: #ef4444; }
+      @keyframes pulse { 50% { opacity: 0.3; } }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 20px; }
+      a.btn {
+        display: inline-block; padding: 10px 16px; border-radius: 12px; text-decoration: none;
+        background: var(--accent); color: white; font-weight: 600;
+      }
+      a.btn.secondary { background: transparent; border: 1px solid var(--line); color: var(--text); }
+      .hidden { display: none; }
+      small { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="icon.svg" alt="" />
+      <h1>Listen Together</h1>
+      <p id="sub"></p>
+      <div class="status"><span class="dot" id="dot"></span><span id="status"></span></div>
+      <p id="detail"></p>
+      <div class="actions" id="actions"></div>
+      <div id="install" class="hidden">
+        <p id="install-text"></p>
+        <div class="actions" id="stores"></div>
+      </div>
+      <p><small id="privacy"></small></p>
+    </main>
+
+    <script>
+      const nl = (navigator.language || '').toLowerCase().startsWith('nl');
+      const T = nl
+        ? {
+            sub: 'Samen luisteren via Spotify en YouTube Music',
+            checking: 'Extensie zoeken…',
+            noLink: 'Open een jam-link om mee te luisteren.',
+            invalid: 'Deze link is ongeldig.',
+            connecting: 'Verbinden met de jam…',
+            reconnecting: 'Verbinding herstellen…',
+            connected: 'Je luistert mee!',
+            hosting: 'Je bent de host van deze jam.',
+            ended: 'Deze jam is afgelopen.',
+            kicked: 'Je bent uit de jam verwijderd.',
+            members: (n) => `${n} ${n === 1 ? 'luisteraar' : 'luisteraars'}`,
+            by: (h) => `Jam van ${h}`,
+            needsPlayer: { ytmusic: 'Open YouTube Music in een tab om het geluid te horen.', spotify: 'Open Spotify op een van je toestellen.' },
+            needsLogin: 'Koppel Spotify via het extensie-icoon.',
+            openYt: 'Open YouTube Music',
+            openSp: 'Open Spotify',
+            install: 'Installeer eerst de Listen Together-extensie en open deze link daarna opnieuw.',
+            privacy: 'De sleutel van de jam staat alleen in de link (na de #) en wordt nooit naar een server gestuurd.',
+          }
+        : {
+            sub: 'Listen together across Spotify and YouTube Music',
+            checking: 'Looking for the extension…',
+            noLink: 'Open a jam link to listen along.',
+            invalid: 'This link is not valid.',
+            connecting: 'Connecting to the jam…',
+            reconnecting: 'Reconnecting…',
+            connected: "You're listening along!",
+            hosting: "You're hosting this jam.",
+            ended: 'This jam has ended.',
+            kicked: 'You were removed from the jam.',
+            members: (n) => `${n} ${n === 1 ? 'listener' : 'listeners'}`,
+            by: (h) => `${h}'s jam`,
+            needsPlayer: { ytmusic: 'Open YouTube Music in a tab to hear the music.', spotify: 'Open Spotify on one of your devices.' },
+            needsLogin: 'Connect Spotify from the extension icon.',
+            openYt: 'Open YouTube Music',
+            openSp: 'Open Spotify',
+            install: 'Install the Listen Together extension first, then open this link again.',
+            privacy: 'The jam key only lives in the link (after the #) and is never sent to any server.',
+          };
+
+      const $ = (id) => document.getElementById(id);
+      $('sub').textContent = T.sub;
+      $('privacy').textContent = T.privacy;
+
+      function setStatus(kind, text, detail = '') {
+        $('dot').className = 'dot ' + kind;
+        $('status').textContent = text;
+        $('detail').textContent = detail;
+      }
+
+      function setActions(platform) {
+        const a = $('actions');
+        a.innerHTML = '';
+        const link = (href, label, secondary) => {
+          const el = document.createElement('a');
+          el.href = href;
+          el.target = '_blank';
+          el.rel = 'noopener';
+          el.className = 'btn' + (secondary ? ' secondary' : '');
+          el.textContent = label;
+          a.appendChild(el);
+        };
+        if (platform === 'ytmusic') link('https://music.youtube.com/', T.openYt);
+        if (platform === 'spotify') link('https://open.spotify.com/', T.openSp);
+      }
+
+      const hasLink = location.hash.length > 1;
+      setStatus('wait', hasLink ? T.checking : T.noLink);
+      if (!hasLink) $('dot').className = 'dot';
+
+      let present = document.documentElement.dataset.ltExtension === '1';
+      window.addEventListener('message', (ev) => {
+        if (ev.source !== window || ev.data?.source !== 'lt-extension') return;
+        present = true;
+        $('install').classList.add('hidden');
+        if (ev.data.type !== 'view') return;
+        const v = ev.data.view;
+        switch (v.phase) {
+          case 'invalid':
+            return setStatus('bad', T.invalid);
+          case 'starting':
+          case 'connecting':
+            return setStatus('wait', T.connecting);
+          case 'reconnecting':
+            return setStatus('wait', T.reconnecting);
+          case 'ended':
+            return setStatus('bad', v.endReason === 'kicked' ? T.kicked : T.ended);
+          case 'connected': {
+            const parts = [v.hostName ? T.by(v.hostName) : v.jamName, T.members(v.members)].filter(Boolean).join(' · ');
+            let hint = '';
+            if (v.playerStatus === 'no-player') hint = T.needsPlayer[v.platform] || '';
+            if (v.playerStatus === 'needs-login') hint = T.needsLogin;
+            setStatus(hint ? 'wait' : 'ok', v.role === 'host' ? T.hosting : T.connected, [parts, hint].filter(Boolean).join(' — '));
+            setActions(v.playerStatus === 'no-player' ? v.platform : null);
+            return;
+          }
+        }
+      });
+
+      setTimeout(() => {
+        if (present || !hasLink) return;
+        setStatus('bad', '');
+        $('status').textContent = '';
+        $('dot').className = 'hidden';
+        $('install-text').textContent = T.install;
+        $('install').classList.remove('hidden');
+      }, 1500);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,325 @@
+==============================================================================
+                        LISTEN TOGETHER - PROJECTPLAN
+==============================================================================
+Versie: 0.2                                              Datum: 2026-12-09
+
+Doel
+----
+Jams maken en samen live meeluisteren, ook als iedereen een ander
+streamingplatform gebruikt. We starten met Spotify en YouTube Music.
+Een Spotify-gebruiker en een YT Music-gebruiker kunnen in dezelfde jam zitten.
+
+Platformen (in volgorde van bouwen)
+  1. Browserextensie voor Chrome, Edge en Firefox (een codebase)  <- BEZIG
+  2. Android-app in Flutter
+  GitHub Pages is GEEN website/web-app: het is alleen een kleine pagina die
+  de jam-link doorgeeft aan de extensie (of uitlegt hoe je ze installeert).
+
+Kernprincipes (beslist)
+  - GEEN eigen backend/server/database. Alles peer-to-peer (WebRTC).
+  - Verbinden via een korte, versleutelde link (+ QR-code).
+  - End-to-end versleuteld: geen enkele tussenpartij kan meelezen.
+  - Gemengde jams: elk nummer wordt automatisch op het andere platform gezocht.
+  - De host bepaalt de permissions van de gasten.
+
+Keuzes gemaakt in v0.2 (aanpasbaar)
+  - UI: Svelte 5 + WXT. Monorepo met npm workspaces (pnpm was niet
+    geinstalleerd).
+  - Geen TURN-server (strikt P2P). Lukt een verbinding niet, dan krijgt de
+    gebruiker een melding.
+  - De UI is in het NL of EN, afhankelijk van de browsertaal.
+  - Verlaat de host de jam, dan stopt de jam (host-migratie komt later).
+  - Een YT Music-gast zonder open YT Music-tab krijgt er automatisch een.
+
+
+==============================================================================
+1. ARCHITECTUUR
+==============================================================================
+
+1.1 Hoe P2P werkt zonder eigen server
+--------------------------------------
+WebRTC kan apparaten rechtstreeks verbinden, maar voor het eerste contact
+("signaling") moeten de peers een paar berichten uitwisselen. Dat doen we
+ZONDER eigen server, via publieke Nostr-relays:
+
+  - Nostr-relays zijn gratis, publieke en gedecentraliseerde berichtenservers.
+    Er draaien er honderden en we gebruiken er meerdere tegelijk, dus er is
+    geen single point of failure.
+  - Alle signaling-berichten worden met AES-GCM versleuteld met een sleutel
+    uit de link. De relay ziet alleen onleesbare data met een willekeurig
+    onderwerp.
+  - Na de handshake loopt alles rechtstreeks tussen de apparaten via een
+    WebRTC DataChannel. Dat is standaard versleuteld met DTLS.
+  - Publieke STUN-servers (bv. Google) helpen apparaten om hun publieke adres
+    te vinden. Daar gaan geen gegevens door.
+
+  Bekend als inspiratie/alternatief: de JS-bibliotheek "Trystero" doet exact
+  dit (ook via Nostr of BitTorrent-trackers). We schrijven een eigen klein
+  signaling-protocol, omdat de Flutter-app (Dart) het ook moet spreken.
+  Het protocol wordt vastgelegd in docs/protocol.md, met test-vectoren.
+
+1.2 De link
+-----------
+  https://klaasvm.github.io/listen-together/#k7Qp2xVfL9mWz3RtYb8NcA
+                                             \______________________/
+                                             16 random bytes, base64url
+                                             (22 tekens)
+
+  - Alles na het "#" (fragment) wordt NOOIT naar een server gestuurd, ook
+    niet naar GitHub.
+  - Uit het geheim wordt afgeleid (HKDF):
+      * room-id    -> waarop de peers elkaar vinden op de relays
+      * sleutel    -> waarmee alle signaling versleuteld wordt
+  - Wie de link heeft, kan joinen. De host kan extra beveiliging aanzetten:
+    "goedkeuring vereist" (host accepteert elke nieuwe gast) of een PIN.
+  - De host kan op elk moment een nieuwe link maken, waardoor de oude
+    ongeldig wordt.
+  - De link wordt ook als QR-code getoond.
+  - Wie de extensie of de Android-app heeft, ziet de link automatisch in die
+    app openen.
+
+1.3 Topologie in de jam
+-----------------------
+  Ster-topologie: de host is het centrum en bezit de "waarheid" (jam-state).
+
+            Gast A ----\
+            Gast B ------ HOST (state + klok)
+            Gast C ----/
+
+  - Werkt goed tot ongeveer 20-30 gasten (er gaan alleen kleine berichten
+    rond, geen audio).
+  - Audio gaat NOOIT over P2P. Elke gast speelt zelf af via een eigen
+    Spotify- of YT Music-account. We sturen alleen "speel nummer X vanaf
+    positie Y".
+  - Host verlaat de jam -> host-migratie naar de co-host (of de oudste gast,
+    als de host dat toestaat).
+
+1.4 Synchronisatie
+------------------
+  Jam-state (bij de host):
+    { track, positie_ms, speelt: true/false, tijdstip_host, wachtrij[],
+      permissions, leden[] }
+
+  - Klok-synchronisatie gebeurt NTP-achtig via ping/pong over het
+    DataChannel. Zo kent elke gast het verschil tussen zijn klok en die van
+    de host.
+  - Bij elke wijziging zendt de host de state uit. Gasten berekenen de
+    verwachte positie en seeken pas als ze er meer dan ongeveer 1,5 s naast
+    zitten (instelbaar), om haperen te vermijden.
+  - De platformen zelf hebben vertraging, zeker bij het laden van een nummer.
+    Daarom meten we per platform een "start-latency" en compenseren we die.
+
+1.5 Song matching (cross-platform)
+----------------------------------
+  Elk nummer in de jam is een "LT-track":
+    { titel, artiesten[], album, duur_ms, isrc?, spotifyId?, ytMusicId? }
+
+  Matching-volgorde:
+    1. ISRC (Spotify geeft dit mee) -> zoeken op het andere platform
+    2. titel + artiest + duur (fuzzy, met tolerantie van +-3 s)
+    3. fallback: publieke song.link / Odesli API (gratis, zonder key)
+    4. gast kan een match handmatig corrigeren, en dat wordt gedeeld
+
+  - Wie een nummer toevoegt, probeert het voor ALLE platformen in de jam op
+    te lossen. Elke peer die iets vindt, deelt dat met de anderen. Het
+    resultaat wordt lokaal gecachet.
+  - Op YouTube Music kiezen we bij voorkeur het type "song" (officiele
+    audio) en niet de videoclip. Videoclips hebben vaak een intro, waardoor
+    de sync zou verschuiven.
+  - YT Music heeft geen officiele zoek-API. Zoeken gebeurt via de interne
+    zoek-endpoint van music.youtube.com. Dat kan in de extensie en de
+    Android-app, maar niet vanaf een gewone webpagina (CORS). Web-gasten
+    rekenen dus op peers of op Odesli.
+
+1.6 Permissions (door de host bepaald)
+--------------------------------------
+  Per permission kiest de host: iedereen / alleen co-hosts / alleen host.
+  Daarnaast kan de host per gast afwijken en iemand co-host maken.
+
+    - play / pauze
+    - skippen (volgende/vorige)
+    - seeken (spoelen)
+    - nummer toevoegen aan de wachtrij
+    - wachtrij herschikken / nummers verwijderen
+    - stemmen om te skippen (aan/uit, met drempel in %)
+    - gasten kicken / toelaten
+    - permissions wijzigen (standaard alleen de host)
+
+  Presets: "Alleen luisteren", "Samen wachtrij", "Volledige chaos".
+  De host controleert elke actie. Een gast kan dus niet "valsspelen" met een
+  aangepaste client.
+
+
+==============================================================================
+2. PLATFORM-INTEGRATIES: WAT KAN WAAR?
+==============================================================================
+
+                    | Extensie                 | Android (Flutter)
+  ------------------+--------------------------+------------------------------
+  Spotify afspelen  | Web API: bestuurt elke   | Spotify App Remote SDK
+                    | Spotify-app (desktop,    | (bestuurt de Spotify-app)
+                    | gsm, web player)         |
+  Spotify login     | OAuth PKCE via identity  | OAuth PKCE (geen backend)
+  YT Music afspelen | Content script dat de    | Nummer openen via intent
+                    | music.youtube.com-tab    | + play/pauze/seek via
+                    | bestuurt                 | Android MediaController
+                    |                          | (meldingstoegang) OF een
+                    |                          | ingebouwde YT-player
+  YT Music zoeken   | ja (interne API)         | ja (interne API)
+
+  Belangrijke beperkingen:
+  - Spotify-afspelen via de API vereist SPOTIFY PREMIUM (voor elke gebruiker
+    die via Spotify luistert).
+  - Spotify-apps in "Development Mode" zijn beperkt tot een klein aantal
+    gebruikers, die je handmatig in het dashboard toevoegt. "Extended quota"
+    is (sinds 2025) alleen voor bedrijven. Oplossingen:
+      a) gebruikers vullen optioneel hun eigen Spotify Client ID in
+         ("bring your own client ID", met een stap-voor-stap uitleg)
+      b) aanvragen zodra het project groter is
+    -> Bij fase 0 controleren hoe de voorwaarden er op dat moment uitzien.
+  - YouTube Music heeft geen officiele API. Het besturen via de webpagina
+    of interne endpoints kan breken als YouTube iets wijzigt. Daarom komt dit
+    in een aparte, makkelijk te updaten "adapter".
+  - Chrome MV3: een service worker kan geen WebRTC gebruiken. Daarom draait
+    de P2P-verbinding in een "offscreen document". Firefox gebruikt een
+    gewone background page (MV2).
+  - YT Music: op Chrome/Edge draait de "bridge" als MAIN-world content
+    script. Op Firefox wordt ze in de pagina geinjecteerd. Dit moet op
+    Firefox nog getest worden (CSP van YouTube).
+
+
+==============================================================================
+3. TECHNISCHE KEUZES (voorstel)
+==============================================================================
+
+  Taal extensie      : TypeScript
+  UI-framework        : Svelte 5
+  Extensie-framework  : WXT (Chrome/Edge MV3, Firefox MV2; een codebase)
+  Signaling           : eigen protocol over Nostr (nostr-tools voor signeren)
+  Monorepo            : npm workspaces
+  Android             : Flutter + flutter_webrtc + spotify_sdk + eigen
+                        platform channel (Kotlin) voor MediaController
+  Crypto              : WebCrypto (TS) / package "cryptography" (Dart)
+  Tests               : Vitest (TS), flutter test (Dart), gedeelde
+                        test-vectoren voor het protocol
+  CI/CD               : GitHub Actions
+                        - pages/ (doorverwijspagina) -> GitHub Pages
+                        - extensie -> zip-bestanden per browser als
+                          release-artifacts
+                        - Android -> APK als release-artifact
+
+  Mappenstructuur:
+    listen-together/
+    |-- PLAN.txt
+    |-- docs/protocol.md          <- P2P-berichten, crypto, sync
+    |-- packages/core/            <- TS: link/crypto, Nostr-signaling, WebRTC,
+    |                                jam-state, permissions, sync-engine,
+    |                                matching (gedeeld)
+    |-- apps/extension/           <- WXT-extensie (Chrome/Edge/Firefox),
+    |                                inclusief Spotify- en YT Music-adapters
+    |-- apps/android/             <- (later) Flutter-app
+    |-- pages/                    <- GitHub Pages doorverwijspagina
+    |-- .github/workflows/        <- CI + Pages-deploy
+
+
+==============================================================================
+4. FASES (stap voor stap)
+==============================================================================
+
+FASE 0 - Fundament                                              [KLAAR]
+  [x] Monorepo (npm workspaces, TS, vitest)
+  [x] docs/protocol.md eerste versie
+  [x] CI-workflow (tests, typecheck, extensie-zips) + Pages-workflow
+  [ ] GitHub Pages aanzetten in de repo-instellingen (Source: GitHub Actions)
+  [ ] Spotify Developer-app registreren + gebruikerslimieten controleren
+
+FASE 1 - P2P-kern                                               [KLAAR]
+  [x] Link: geheim -> room-id + sleutel (HKDF), AES-GCM
+  [x] Nostr-signaling (6 relays, versleuteld) - getest met echte relays
+  [x] WebRTC-verbinding (ster rond de host), reconnect bij verlies
+  [x] Klok-sync (ping/pong, mediaan van de beste samples)
+  [ ] Testen: 2 toestellen op verschillende netwerken (wifi + 4G)
+
+FASE 2 - Browserextensie                                        [BEZIG]
+  [x] WXT-project, popup (Svelte): jam starten/joinen, link + QR,
+      now playing, zoeken, wachtrij, leden, rechten
+  [x] Offscreen document (Chrome/Edge), background page (Firefox)
+  [x] Jam-state, permissions (+ presets), co-hosts, kicken
+  [x] Sync-engine: drift-correctie, eigen acties op de speler herkennen
+  [x] Spotify-adapter (Web API + PKCE-login)
+  [x] YT Music-adapter (content script + page bridge, zoeken)
+  [x] Join-pagina + content script: link -> extensie
+  [x] Cross-platform matching (ISRC, titel/artiest/duur)
+  [ ] Handmatig testen in Chrome, Edge en Firefox (zie TESTPLAN hieronder)
+  [ ] Fijnafstelling van de latency per platform na metingen
+  [ ] Odesli/song.link als extra matching-fallback
+  [ ] Handmatige correctie van een foute match
+  [ ] "Goedkeuring vereist" / PIN voor nieuwe gasten, link vernieuwen
+  [ ] Host-migratie
+
+  TESTPLAN extensie
+    1. Chrome: jam starten met YT Music, link openen in een 2e browser
+       (bv. Edge of een ander Chrome-profiel) -> sync van play/pauze/seek
+    2. Gemengd: host op Spotify, gast op YT Music (en omgekeerd)
+    3. Rechten: gast probeert te skippen zonder toestemming -> snap back
+    4. Firefox: zelfde tests (vooral de YT Music-bridge)
+    5. Twee netwerken (wifi + 4G-hotspot) -> P2P zonder TURN
+
+FASE 3 - Android-app (Flutter)
+  [ ] Dart-port van core (signaling, crypto, sync), getest met de
+      gedeelde test-vectoren
+  [ ] flutter_webrtc-verbinding met de extensie-peers
+  [ ] Spotify via App Remote SDK
+  [ ] YT Music: openen via intent + besturen via MediaController
+      (fallback: ingebouwde YouTube-player)
+  [ ] Links/QR openen in de app (custom scheme listentogether:// +
+      App Links)
+  [ ] Achtergrond-service, zodat de jam blijft lopen met het scherm uit
+
+FASE 4 - Afwerking & release
+  [ ] Store-publicatie: Chrome Web Store (eenmalig $5), Edge Add-ons
+      (gratis), Firefox AMO (gratis), Google Play (eenmalig $25) en/of APK
+      via GitHub Releases / F-Droid
+  [ ] Vaste extensie-ID (manifest "key"), zodat de Spotify-redirect-URI
+      stabiel is
+  [ ] Privacybeleid (verplicht voor de stores)
+  [ ] Store-links op de join-pagina
+
+
+==============================================================================
+5. RISICO'S
+==============================================================================
+
+  1. Strikte NAT (sommige mobiele netwerken, bedrijfsnetwerken): zonder
+     TURN-server (een relay) lukt een directe P2P-verbinding in ongeveer
+     10-15% van de gevallen niet. Een TURN-server gaat in tegen "geen
+     servers". Zie open vraag 1.
+  2. Spotify-gebruikerslimiet in Development Mode (zie hoofdstuk 2).
+  3. Spotify Developer Policy: controleren of "samen luisteren" toegestaan is
+     binnen de regels (bij fase 0).
+  4. YouTube Music kan zijn webpagina of interne API wijzigen, waardoor de
+     adapter breekt -> aparte adapter, snel te patchen.
+  5. Versieverschillen tussen platformen (remaster, radio edit, ...):
+     duur-check bij het matchen + handmatige correctie.
+  6. Publieke Nostr-relays kunnen traag of offline zijn -> we gebruiken er
+     5-8 tegelijk en de lijst is instelbaar.
+  7. Android: achtergrondbeperkingen en batterijoptimalisatie van fabrikanten
+     kunnen de verbinding verbreken -> foreground service.
+  8. App Links voor klaasvm.github.io vereisen een bestand op
+     klaasvm.github.io/.well-known/ (aparte repo "klaasvm.github.io") of een
+     eigen domein.
+  9. NAAM: er bestaat al een product "ListenTogether" (listentogether.now),
+     ook een browserextensie voor samen luisteren op YT Music. Dat kan voor
+     verwarring zorgen of een probleem geven in de stores. Een andere naam
+     overwegen voor de publicatie.
+
+
+==============================================================================
+6. OPEN VRAGEN
+==============================================================================
+
+  1. Heb je zelf Spotify Premium (nodig om de Spotify-kant te testen)?
+  2. Definitieve naam voor de stores (zie risico 9)?
+  3. Moet er een maximumaantal gasten per jam zijn?
+
+==============================================================================

@@ -1,6 +1,7 @@
 import './globals';
 import { mount } from 'svelte';
-import type { EngineView } from '@lt/core';
+import { can, positionAt, type Action, type EngineView } from '@lt/core';
+import type { Song } from './native/types';
 import type { UiMessage } from '@/lib/messages';
 import background from '@/entrypoints/background';
 import { loadNative } from './native';
@@ -24,6 +25,17 @@ function jamText(view: EngineView): string {
   return view.state?.name ?? at('jamRunning');
 }
 
+/** The song for the player of the system. Only what this person may do gets a button. */
+function songOf(view: EngineView): Song | null {
+  const s = view.state, p = s?.playback, track = p?.track;
+  if (!s || !p || !track) return null;
+  const may = (k: 'playPause' | 'skip' | 'seek') => !s.hostReadOnly && can(s, view.myId, k);
+  return {
+    title: track.title, artist: track.artists.join(', '), artwork: track.artwork ?? '', duration: track.durationMs, playing: p.playing,
+    position: Math.round(positionAt(p, Date.now() + view.clockOffset)), mayPlay: may('playPause'), maySkip: may('skip'), maySeek: may('seek'),
+  };
+}
+
 async function boot() {
   const native = await loadNative();
   startPlayers();
@@ -39,6 +51,8 @@ async function boot() {
   // alive in the background while a jam runs.
   let lastActive = false;
   let lastText = '';
+  let lastSong = '';
+  native.onMedia?.((b) => void toEngine({ type: 'dispatch', action: (b.action === 'seek' ? { type: 'seek', positionMs: b.positionMs ?? 0 } : { type: b.action }) as Action }));
   browser.runtime.onMessage.addListener((msg: unknown) => {
     const m = msg as UiMessage;
     if (m?.to !== 'ui' || m.type !== 'view') return;
@@ -51,6 +65,10 @@ async function boot() {
       lastText = text;
       native.setJamActive(active, text);
     }
+    const song = active ? songOf(m.view) : null, p = m.view.state?.playback;
+    // The position runs on by itself, so only tell when something really changed.
+    const key = song ? JSON.stringify([{ ...song, position: 0 }, p?.positionMs, p?.updatedAt, Math.round(m.view.clockOffset / 1000)]) : '';
+    if (key !== lastSong) { lastSong = key; native.nowPlaying?.(song); }
   });
 
   // Debugging from DevTools: localStorage['lt-debug'] = '1', then reload.

@@ -45,6 +45,10 @@ export interface AppUpdate {
   required?: boolean;
 }
 
+/** The song that plays, for the media player of the system. Android moves the position on by itself. */
+export interface Song { title: string; artist: string; artwork: string; position: number; duration: number; playing: boolean; mayPlay: boolean; maySkip: boolean; maySeek: boolean }
+export interface MediaButton { action: 'play' | 'pause' | 'next' | 'prev' | 'seek'; positionMs?: number }
+
 export interface Native {
   readonly platform: 'electron' | 'android' | 'web';
   readonly os: 'linux' | 'windows' | 'mac' | 'android' | 'other';
@@ -73,6 +77,10 @@ export interface Native {
   authFlow(url: string): Promise<string | null>;
   /** A jam is running: keep the app alive in the background (Android: notification; desktop: tray). */
   setJamActive(active: boolean, text: string): void;
+  /** Android: the player in the notifications and on the lock screen. null: nothing plays. */
+  nowPlaying?(song: Song | null): void;
+  /** A button of that player, or of headphones. */
+  onMedia?(cb: (b: MediaButton) => void): void;
   /** Jam links opened from elsewhere (listentogether:// or the join page). */
   onDeepLink(cb: (url: string) => void): void;
   /** Android back button. */

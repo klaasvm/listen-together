@@ -397,6 +397,23 @@ public class LtNativePlugin extends Plugin {
         });
     }
 
+    /** What plays, for the player in the notifications, on the lock screen and on headphones. Without a title: nothing. */
+    @PluginMethod
+    public void nowPlaying(PluginCall call) {
+        JSObject song = call.getObject("song", null);
+        getActivity().runOnUiThread(() -> { JamService.play(song); call.resolve(); });
+    }
+    private static LtNativePlugin current;
+    @Override public void load() { current = this; }
+    /** A button of the player outside the app. The app asks the jam. */
+    static void media(String action, long position) {
+        LtNativePlugin p = current;
+        if (p == null) return;
+        JSObject ev = new JSObject().put("action", action);
+        if (position >= 0) ev.put("positionMs", position);
+        p.notifyListeners("media", ev);
+    }
+
     private void askNotificationPermission() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
         if (ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
@@ -431,6 +448,7 @@ public class LtNativePlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         // The app was closed for real: the jam is over.
+        if (current == this) current = null;
         JamService.stop(getContext());
         for (PlayerWebView v : players.values()) v.destroy();
         players.clear();

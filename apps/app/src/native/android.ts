@@ -11,7 +11,7 @@
 import { registerPlugin } from '@capacitor/core';
 import { App } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
-import type { AppUpdate, Native, PlayerEvent, PlayerKind, Rect } from './types';
+import type { AppUpdate, MediaButton, Native, PlayerEvent, PlayerKind, Rect, Song } from './types';
 
 interface LtNativePlugin {
   openPlayer(o: { kind: PlayerKind; url?: string; script: string }): Promise<void>;
@@ -19,6 +19,8 @@ interface LtNativePlugin {
   setLayout(o: { kind: PlayerKind | null; rect: Rect | null }): Promise<void>;
   back(o: { kind: PlayerKind }): Promise<{ handled: boolean }>;
   setJamActive(o: { active: boolean; text: string }): Promise<void>;
+  nowPlaying(o: { song: Song | null }): Promise<void>;
+  addListener(event: 'media', cb: (b: MediaButton) => void): Promise<unknown>;
   openSpotify(o: { trackId?: string }): Promise<void>;
   openPlayers(): Promise<{ kinds: PlayerKind[] }>;
   addListener(event: 'player', cb: (e: { kind: PlayerKind; type: string; data?: string; url?: string }) => void): Promise<unknown>;
@@ -176,6 +178,12 @@ export async function androidNative(): Promise<Native> {
     },
     setJamActive(active, text) {
       void LtNative.setJamActive({ active, text });
+    },
+    nowPlaying(song) {
+      void LtNative.nowPlaying({ song }).catch(() => {});
+    },
+    onMedia(cb) {
+      void LtNative.addListener('media', cb);
     },
     onDeepLink(cb) {
       deepLinkCbs.push(cb);

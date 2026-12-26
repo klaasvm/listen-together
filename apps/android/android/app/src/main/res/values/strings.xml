@@ -6,4 +6,8 @@
     <string name="custom_url_scheme">dev.everythingyouneed.listentogether</string>
     <string name="jam_channel">Jam</string>
     <string name="jam_running">Jam running</string>
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause</string>
+    <string name="media_next">Next</string>
+    <string name="media_prev">Previous</string>
 </resources>
